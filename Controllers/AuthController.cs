@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using SimplePasskeys.Data;
 using SimplePasskeys.Models;
 using System.Text;
@@ -13,11 +14,13 @@ public class AuthController : ControllerBase
 {
     private readonly AppDbContext _context;
     private readonly ILogger<AuthController> _logger;
+    private readonly IMemoryCache _cache;
 
-    public AuthController(AppDbContext context, ILogger<AuthController> logger)
+    public AuthController(AppDbContext context, ILogger<AuthController> logger, IMemoryCache cache)
     {
         _context = context;
         _logger = logger;
+        _cache = cache;
     }
 
     // Helper method to decode Base64URL (used by WebAuthn)
@@ -87,8 +90,9 @@ public class AuthController : ControllerBase
                 excludeCredentials = new object[0]
             };
 
-            // Store the challenge and user info in session
-            var sessionData = new
+            // Generate challenge ID and store challenge data in cache
+            var challengeId = Guid.NewGuid().ToString();
+            var challengeData = new
             {
                 Challenge = challenge,
                 UserHandle = userHandle,
@@ -96,10 +100,9 @@ public class AuthController : ControllerBase
                 DisplayName = request.DisplayName
             };
             
-            HttpContext.Session.SetString($"fido2.attestationOptions.{request.Username}", 
-                JsonSerializer.Serialize(sessionData));
+            _cache.Set($"challenge:register:{challengeId}", challengeData, TimeSpan.FromMinutes(5));
 
-            return Ok(options);
+            return Ok(new { options, challengeId });
         }
         catch (Exception ex)
         {
@@ -113,14 +116,13 @@ public class AuthController : ControllerBase
     {
         try
         {
-            // Get the challenge from session
-            var sessionJson = HttpContext.Session.GetString($"fido2.attestationOptions.{request.Username}");
-            if (string.IsNullOrEmpty(sessionJson))
+            // Get the challenge from cache
+            if (!_cache.TryGetValue($"challenge:register:{request.ChallengeId}", out var challengeData))
             {
                 return BadRequest(new { error = "Challenge not found or expired" });
             }
 
-            var sessionData = JsonSerializer.Deserialize<JsonElement>(sessionJson);
+            var sessionData = JsonSerializer.Deserialize<JsonElement>(JsonSerializer.Serialize(challengeData));
 
             // In a real implementation, you would verify the attestation response here
             // For this demo, we'll simulate successful verification
@@ -150,8 +152,8 @@ public class AuthController : ControllerBase
             _context.UserCredentials.Add(userCredential);
             await _context.SaveChangesAsync();
 
-            // Clean up session
-            HttpContext.Session.Remove($"fido2.attestationOptions.{request.Username}");
+            // Clean up cache
+            _cache.Remove($"challenge:register:{request.ChallengeId}");
 
             return Ok(new { success = true, message = "Registration completed successfully" });
         }
@@ -211,14 +213,13 @@ public class AuthController : ControllerBase
                 userVerification = "required"
             };
 
-            // Store the challenge in session
-            var key = string.IsNullOrEmpty(request.Username) 
-                ? $"fido2.assertionOptions.usernameless.{Guid.NewGuid()}"
-                : $"fido2.assertionOptions.{request.Username}";
+            // Generate challenge ID and store in cache
+            var challengeId = Guid.NewGuid().ToString();
+            var challengeData = new { Challenge = challenge };
             
-            HttpContext.Session.SetString(key, JsonSerializer.Serialize(new { Challenge = challenge }));
+            _cache.Set($"challenge:login:{challengeId}", challengeData, TimeSpan.FromMinutes(5));
             
-            return Ok(new { options, challengeKey = key });
+            return Ok(new { options, challengeId });
         }
         catch (Exception ex)
         {
@@ -232,11 +233,8 @@ public class AuthController : ControllerBase
     {
         try
         {
-            // Get the challenge from session
-            var challengeKey = request.ChallengeKey ?? $"fido2.assertionOptions.{request.Username}";
-            var challengeJson = HttpContext.Session.GetString(challengeKey);
-            
-            if (string.IsNullOrEmpty(challengeJson))
+            // Get the challenge from cache
+            if (!_cache.TryGetValue($"challenge:login:{request.ChallengeId}", out var challengeData))
             {
                 return BadRequest(new { error = "Challenge not found or expired" });
             }
@@ -259,8 +257,8 @@ public class AuthController : ControllerBase
             credential.LastUsed = DateTime.UtcNow;
             await _context.SaveChangesAsync();
 
-            // Clean up session
-            HttpContext.Session.Remove(challengeKey);
+            // Clean up cache
+            _cache.Remove($"challenge:login:{request.ChallengeId}");
 
             return Ok(new 
             { 
@@ -309,6 +307,7 @@ public class BeginRegisterRequest
 public class CompleteRegisterRequest
 {
     public string Username { get; set; } = string.Empty;
+    public string ChallengeId { get; set; } = string.Empty; // Challenge ID from begin request
     public string CredentialId { get; set; } = string.Empty; // Base64 encoded
     public string PublicKey { get; set; } = string.Empty; // Base64 encoded
     public string? CredentialName { get; set; }
@@ -322,6 +321,6 @@ public class BeginLoginRequest
 public class CompleteLoginRequest
 {
     public string? Username { get; set; } // Optional for usernameless login
-    public string? ChallengeKey { get; set; } // For usernameless login
+    public string ChallengeId { get; set; } = string.Empty; // Challenge ID from begin request
     public string CredentialId { get; set; } = string.Empty; // Base64 encoded
 }

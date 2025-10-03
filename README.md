@@ -6,6 +6,14 @@ A minimal ASP.NET Core Web API demonstration of passkey (WebAuthn) authenticatio
 
 This is a **simplified demonstration** for educational purposes. In a production environment, you should use a proper FIDO2/WebAuthn library like [Fido2](https://github.com/passwordless-lib/fido2-net-lib) for complete security validation.
 
+## Architecture
+
+This API uses a **stateless design** suitable for production REST APIs:
+- **IMemoryCache** stores temporary challenge data instead of sessions
+- **Challenge IDs** are used to correlate begin/complete flows
+- **No session state** - each request is independent
+- **Base64URL encoding** for WebAuthn compatibility
+
 ## Features
 
 - ✅ User registration with passkeys

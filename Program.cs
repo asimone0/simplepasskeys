@@ -6,14 +6,8 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container
 builder.Services.AddControllers();
 
-// Add session support
-builder.Services.AddDistributedMemoryCache();
-builder.Services.AddSession(options =>
-{
-    options.IdleTimeout = TimeSpan.FromMinutes(30);
-    options.Cookie.HttpOnly = true;
-    options.Cookie.IsEssential = true;
-});
+// Add memory cache for challenge storage
+builder.Services.AddMemoryCache();
 
 // Configure Entity Framework with SQLite
 builder.Services.AddDbContext<AppDbContext>(options =>
@@ -41,21 +35,26 @@ builder.Services.AddCors(options =>
 var app = builder.Build();
 
 // Configure the HTTP request pipeline
+// Enable Swagger for demo purposes (normally only in Development)
+app.UseSwagger();
+app.UseSwaggerUI(c =>
+{
+    c.SwaggerEndpoint("/swagger/v1/swagger.json", "Simple Passkeys API v1");
+    c.RoutePrefix = "swagger"; // Serve Swagger UI at /swagger
+});
+
 if (app.Environment.IsDevelopment())
 {
-    app.UseSwagger();
-    app.UseSwaggerUI(c =>
-    {
-        c.SwaggerEndpoint("/swagger/v1/swagger.json", "Simple Passkeys API v1");
-        c.RoutePrefix = string.Empty; // Serve Swagger UI at root
-    });
     app.UseCors("DevPolicy");
 }
 
 app.UseHttpsRedirection();
+
+// Configure default files (index.html) - must come before UseStaticFiles
+app.UseDefaultFiles();
 app.UseStaticFiles(); // Enable serving static files
+
 app.UseRouting();
-app.UseSession(); // Add session middleware
 app.UseAuthorization();
 app.MapControllers();
 

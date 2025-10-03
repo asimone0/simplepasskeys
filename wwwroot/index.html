@@ -244,7 +244,9 @@
                     throw new Error(error.error || 'Failed to begin registration');
                 }
 
-                const createOptions = await beginResponse.json();
+                const beginResult = await beginResponse.json();
+                const challengeId = beginResult.challengeId;
+                const createOptions = beginResult.options;
                 showResult('registerResult', 'Creating passkey...', 'info');
 
                 // Step 2: Create credential
@@ -270,6 +272,7 @@
                     },
                     body: JSON.stringify({
                         username: username,
+                        challengeId: challengeId,
                         credentialId: credentialId,
                         publicKey: publicKey,
                         credentialName: 'Demo Passkey'
@@ -326,7 +329,9 @@
                     throw new Error(error.error || 'Failed to begin login');
                 }
 
-                const { options: requestOptions } = await beginResponse.json();
+                const beginResult = await beginResponse.json();
+                const challengeId = beginResult.challengeId;
+                const requestOptions = beginResult.options;
                 showResult('loginResult', 'Authenticating with passkey...', 'info');
 
                 // Step 2: Get assertion
@@ -343,14 +348,21 @@
 
                 // Step 3: Complete login
                 const credentialId = base64urlEncode(assertion.rawId);
+                const signature = base64urlEncode(assertion.response.signature);
+                const authenticatorData = base64urlEncode(assertion.response.authenticatorData);
+                const clientDataJSON = base64urlEncode(assertion.response.clientDataJSON);
+                
                 const completeResponse = await fetch(`${API_BASE}/api/auth/login/complete`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
                     },
                     body: JSON.stringify({
-                        username: username,
-                        credentialId: credentialId
+                        challengeId: challengeId,
+                        credentialId: credentialId,
+                        signature: signature,
+                        authenticatorData: authenticatorData,
+                        clientDataJSON: clientDataJSON
                     })
                 });
 
@@ -391,7 +403,9 @@
                     throw new Error(error.error || 'Failed to begin usernameless login');
                 }
 
-                const { options: requestOptions, challengeKey } = await beginResponse.json();
+                const beginResult = await beginResponse.json();
+                const challengeId = beginResult.challengeId;
+                const requestOptions = beginResult.options;
                 showResult('usernamelessResult', 'Select your passkey...', 'info');
 
                 // Step 2: Get assertion
@@ -408,14 +422,21 @@
 
                 // Step 3: Complete login
                 const credentialId = base64urlEncode(assertion.rawId);
+                const signature = base64urlEncode(assertion.response.signature);
+                const authenticatorData = base64urlEncode(assertion.response.authenticatorData);
+                const clientDataJSON = base64urlEncode(assertion.response.clientDataJSON);
+                
                 const completeResponse = await fetch(`${API_BASE}/api/auth/login/complete`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
                     },
                     body: JSON.stringify({
-                        challengeKey: challengeKey,
-                        credentialId: credentialId
+                        challengeId: challengeId,
+                        credentialId: credentialId,
+                        signature: signature,
+                        authenticatorData: authenticatorData,
+                        clientDataJSON: clientDataJSON
                     })
                 });
 
