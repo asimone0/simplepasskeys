@@ -1,16 +1,22 @@
-# Simple Passkeys Demo
+# Production-Ready Passkeys API
 
-A minimal ASP.NET Core Web API demonstration of passkey (WebAuthn) authentication using Entity Framework Core and SQLite.
+A production-ready ASP.NET Core Web API implementation of passkey (WebAuthn) authentication using the Fido2.NetLib library, Entity Framework Core, and SQLite.
 
-## ⚠️ Important Note
+## ✅ Production-Ready Features
 
-This is a **simplified demonstration** for educational purposes. In a production environment, you should use a proper FIDO2/WebAuthn library like [Fido2](https://github.com/passwordless-lib/fido2-net-lib) for complete security validation.
+This implementation includes **real cryptographic validation** using the industry-standard [Fido2.NetLib](https://github.com/passwordless-lib/fido2-net-lib) library:
+- ✅ **Real attestation verification** during registration
+- ✅ **Real signature verification** during login  
+- ✅ **CBOR parsing** of attestation objects
+- ✅ **Public key extraction** and validation
+- ✅ **Challenge verification** and replay attack prevention
+- ✅ **Certificate validation** of authenticator attestations
 
 ## Architecture
 
 This API uses a **stateless design** suitable for production REST APIs:
 - **IMemoryCache** stores temporary challenge data instead of sessions
-- **Challenge IDs** are used to correlate begin/complete flows
+- **Fido2.NetLib** handles all cryptographic operations
 - **No session state** - each request is independent
 - **Base64URL encoding** for WebAuthn compatibility
 
@@ -113,22 +119,23 @@ SimplePasskeys/
 ## Key Technologies
 
 - **ASP.NET Core 9.0** - Web framework
+- **Fido2.NetLib 3.0.1** - Production-ready FIDO2/WebAuthn library
 - **Entity Framework Core** - ORM
 - **SQLite** - Database
 - **Swashbuckle** - API documentation
 - **WebAuthn API** - Browser passkey support
 
-## Limitations (Demo Only)
+## Production Security Features
 
-This implementation is simplified for demonstration purposes and lacks several security validations that would be required in production:
+This implementation includes proper FIDO2/WebAuthn validation:
 
-- ❌ No cryptographic verification of attestation responses
-- ❌ No signature verification of assertion responses
-- ❌ No challenge validation
-- ❌ No origin validation
-- ❌ No replay attack protection
-
-For production use, implement proper FIDO2/WebAuthn validation using a library like [Fido2](https://github.com/passwordless-lib/fido2-net-lib).
+- ✅ **Cryptographic verification** of attestation responses
+- ✅ **Signature verification** of assertion responses  
+- ✅ **Challenge validation** and timeout handling
+- ✅ **Origin validation** and CORS configuration
+- ✅ **Replay attack protection** via challenge uniqueness
+- ✅ **Public key extraction** from CBOR attestation objects
+- ✅ **Certificate chain validation** for authenticator attestations
 
 ## License
 

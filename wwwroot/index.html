@@ -244,9 +244,7 @@
                     throw new Error(error.error || 'Failed to begin registration');
                 }
 
-                const beginResult = await beginResponse.json();
-                const challengeId = beginResult.challengeId;
-                const createOptions = beginResult.options;
+                const createOptions = await beginResponse.json();
                 showResult('registerResult', 'Creating passkey...', 'info');
 
                 // Step 2: Create credential
@@ -261,9 +259,10 @@
 
                 showResult('registerResult', 'Completing registration...', 'info');
 
-                // Step 3: Complete registration
+                // Step 3: Complete registration with REAL WebAuthn data
                 const credentialId = base64urlEncode(credential.rawId);
-                const publicKey = extractPublicKeyFromCredential(credential);
+                const attestationObject = base64urlEncode(credential.response.attestationObject);
+                const clientDataJSON = base64urlEncode(credential.response.clientDataJSON);
                 
                 const completeResponse = await fetch(`${API_BASE}/api/auth/register/complete`, {
                     method: 'POST',
@@ -272,10 +271,10 @@
                     },
                     body: JSON.stringify({
                         username: username,
-                        challengeId: challengeId,
                         credentialId: credentialId,
-                        publicKey: publicKey,
-                        credentialName: 'Demo Passkey'
+                        attestationObject: attestationObject,
+                        clientDataJSON: clientDataJSON,
+                        credentialName: 'Production Passkey'
                     })
                 });
 
@@ -330,7 +329,7 @@
                 }
 
                 const beginResult = await beginResponse.json();
-                const challengeId = beginResult.challengeId;
+                const cacheKey = beginResult.cacheKey;
                 const requestOptions = beginResult.options;
                 showResult('loginResult', 'Authenticating with passkey...', 'info');
 
@@ -358,7 +357,7 @@
                         'Content-Type': 'application/json',
                     },
                     body: JSON.stringify({
-                        challengeId: challengeId,
+                        cacheKey: cacheKey,
                         credentialId: credentialId,
                         signature: signature,
                         authenticatorData: authenticatorData,
@@ -404,7 +403,7 @@
                 }
 
                 const beginResult = await beginResponse.json();
-                const challengeId = beginResult.challengeId;
+                const cacheKey = beginResult.cacheKey;
                 const requestOptions = beginResult.options;
                 showResult('usernamelessResult', 'Select your passkey...', 'info');
 
@@ -432,7 +431,7 @@
                         'Content-Type': 'application/json',
                     },
                     body: JSON.stringify({
-                        challengeId: challengeId,
+                        cacheKey: cacheKey,
                         credentialId: credentialId,
                         signature: signature,
                         authenticatorData: authenticatorData,

@@ -1,5 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using SimplePasskeys.Data;
+using Fido2NetLib;
+using Fido2NetLib.Development;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -13,6 +15,16 @@ builder.Services.AddMemoryCache();
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection") 
         ?? "Data Source=passkeys.db"));
+
+// Add Fido2 services - configure for localhost development  
+builder.Services.AddScoped<IFido2>(provider =>
+    new Fido2(new Fido2Configuration
+    {
+        ServerDomain = "localhost",
+        ServerName = "Simple Passkeys Demo",
+        Origins = new HashSet<string> { "http://localhost:5000" },
+        TimestampDriftTolerance = 300000 // 5 minutes
+    }));
 
 // Add API documentation
 builder.Services.AddEndpointsApiExplorer();

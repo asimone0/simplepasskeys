@@ -5,6 +5,8 @@ using SimplePasskeys.Data;
 using SimplePasskeys.Models;
 using System.Text;
 using System.Text.Json;
+using Fido2NetLib;
+using Fido2NetLib.Objects;
 
 namespace SimplePasskeys.Controllers;
 
@@ -15,12 +17,14 @@ public class AuthController : ControllerBase
     private readonly AppDbContext _context;
     private readonly ILogger<AuthController> _logger;
     private readonly IMemoryCache _cache;
+    private readonly IFido2 _fido2;
 
-    public AuthController(AppDbContext context, ILogger<AuthController> logger, IMemoryCache cache)
+    public AuthController(AppDbContext context, ILogger<AuthController> logger, IMemoryCache cache, IFido2 fido2)
     {
         _context = context;
         _logger = logger;
         _cache = cache;
+        _fido2 = fido2;
     }
 
     // Helper method to decode Base64URL (used by WebAuthn)
@@ -55,54 +59,24 @@ public class AuthController : ControllerBase
                 return BadRequest(new { error = "User already exists" });
             }
 
-            // Generate user handle (unique identifier for the user)
-            var userHandle = new byte[32];
-            Random.Shared.NextBytes(userHandle);
-            
-            // Generate challenge
-            var challenge = new byte[32];
-            Random.Shared.NextBytes(challenge);
-
-            // Create WebAuthn credential creation options manually
-            var options = new
+            // Create Fido2 user object
+            var user = new Fido2User
             {
-                rp = new { name = "Simple Passkeys Demo", id = "localhost" },
-                user = new
-                {
-                    id = Convert.ToBase64String(userHandle).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
-                    name = request.Username,
-                    displayName = request.DisplayName
-                },
-                challenge = Base64UrlEncode(challenge),
-                pubKeyCredParams = new[]
-                {
-                    new { alg = -7, type = "public-key" }, // ES256
-                    new { alg = -257, type = "public-key" } // RS256
-                },
-                timeout = 60000,
-                attestation = "none",
-                authenticatorSelection = new
-                {
-                    authenticatorAttachment = "platform",
-                    userVerification = "required",
-                    requireResidentKey = true
-                },
-                excludeCredentials = new object[0]
+                DisplayName = request.DisplayName,
+                Name = request.Username,
+                Id = Encoding.UTF8.GetBytes(request.Username) // Use username as user ID for simplicity
             };
 
-            // Generate challenge ID and store challenge data in cache
-            var challengeId = Guid.NewGuid().ToString();
-            var challengeData = new
-            {
-                Challenge = challenge,
-                UserHandle = userHandle,
-                Username = request.Username,
-                DisplayName = request.DisplayName
-            };
-            
-            _cache.Set($"challenge:register:{challengeId}", challengeData, TimeSpan.FromMinutes(5));
+            // Get existing credentials to exclude (none for new user)
+            var existingKeys = new List<PublicKeyCredentialDescriptor>();
 
-            return Ok(new { options, challengeId });
+            // Create credential creation options using Fido2 library
+            var options = _fido2.RequestNewCredential(user, existingKeys, AuthenticatorSelection.Default, AttestationConveyancePreference.None);
+
+            // Store options in cache for verification
+            _cache.Set($"fido2.attestationOptions.{request.Username}", options.ToJson(), TimeSpan.FromMinutes(5));
+
+            return Ok(options);
         }
         catch (Exception ex)
         {
@@ -116,46 +90,71 @@ public class AuthController : ControllerBase
     {
         try
         {
-            // Get the challenge from cache
-            if (!_cache.TryGetValue($"challenge:register:{request.ChallengeId}", out var challengeData))
+            // Get the stored options from cache  
+            if (!_cache.TryGetValue($"fido2.attestationOptions.{request.Username}", out string? jsonOptions) || jsonOptions == null)
             {
                 return BadRequest(new { error = "Challenge not found or expired" });
             }
 
-            var sessionData = JsonSerializer.Deserialize<JsonElement>(JsonSerializer.Serialize(challengeData));
+            var options = CredentialCreateOptions.FromJson(jsonOptions);
 
-            // In a real implementation, you would verify the attestation response here
-            // For this demo, we'll simulate successful verification
-            
-            // Create new user
+            // Create the attestation response object that Fido2 expects
+            var attestationResponse = new AuthenticatorAttestationRawResponse
+            {
+                Type = PublicKeyCredentialType.PublicKey,
+                Id = Base64UrlDecode(request.CredentialId),
+                RawId = Base64UrlDecode(request.CredentialId),
+                Response = new AuthenticatorAttestationRawResponse.ResponseData
+                {
+                    AttestationObject = Base64UrlDecode(request.AttestationObject),
+                    ClientDataJson = Base64UrlDecode(request.ClientDataJSON)
+                }
+            };
+
+            // Verify the attestation response using Fido2 library
+            var success = await _fido2.MakeNewCredentialAsync(attestationResponse, options, async (args, cancellationToken) =>
+            {
+                // Callback to check if credential ID already exists
+                var credentialIdBytes = args.CredentialId;
+                var exists = await _context.UserCredentials
+                    .AnyAsync(c => c.CredentialId.SequenceEqual(credentialIdBytes));
+                return !exists;
+            });
+
+            if (success.Status != "ok")
+            {
+                return BadRequest(new { error = success.ErrorMessage });
+            }
+
+            // Create new user with validated credential
             var user = new User
             {
                 Username = request.Username,
-                DisplayName = sessionData.GetProperty("DisplayName").GetString() ?? request.Username,
-                UserHandle = sessionData.GetProperty("UserHandle").GetBytesFromBase64()
+                DisplayName = options.User.DisplayName,
+                UserHandle = options.User.Id
             };
 
             _context.Users.Add(user);
             await _context.SaveChangesAsync();
 
-            // Store the credential (simplified)
+            // Store the credential with real public key from Fido2 verification
             var userCredential = new UserCredential
             {
                 UserId = user.Id,
-                CredentialId = Base64UrlDecode(request.CredentialId),
-                PublicKey = Convert.FromBase64String(request.PublicKey),
-                SignatureCounter = 0,
+                CredentialId = success.Result!.CredentialId,
+                PublicKey = success.Result.PublicKey,
+                SignatureCounter = success.Result.Counter,
                 UserAgent = Request.Headers.UserAgent.ToString(),
-                CredentialName = request.CredentialName ?? "Demo Passkey"
+                CredentialName = request.CredentialName ?? "Production Passkey"
             };
 
             _context.UserCredentials.Add(userCredential);
             await _context.SaveChangesAsync();
 
             // Clean up cache
-            _cache.Remove($"challenge:register:{request.ChallengeId}");
+            _cache.Remove($"fido2.attestationOptions.{request.Username}");
 
-            return Ok(new { success = true, message = "Registration completed successfully" });
+            return Ok(new { success = true, message = "Registration completed successfully with verified credentials" });
         }
         catch (Exception ex)
         {
@@ -169,7 +168,7 @@ public class AuthController : ControllerBase
     {
         try
         {
-            List<object> allowCredentials = new();
+            List<PublicKeyCredentialDescriptor> allowCredentials = new();
 
             if (!string.IsNullOrEmpty(request.Username))
             {
@@ -183,43 +182,26 @@ public class AuthController : ControllerBase
                     return BadRequest(new { error = "User not found" });
                 }
 
-                allowCredentials = user.Credentials.Select(c => new
-                {
-                    id = Base64UrlEncode(c.CredentialId),
-                    type = "public-key"
-                }).Cast<object>().ToList();
+                allowCredentials = user.Credentials.Select(c => new PublicKeyCredentialDescriptor(c.CredentialId)).ToList();
             }
             else
             {
                 // Usernameless login - get all credentials
                 var allCredentials = await _context.UserCredentials.ToListAsync();
-                allowCredentials = allCredentials.Select(c => new
-                {
-                    id = Base64UrlEncode(c.CredentialId),
-                    type = "public-key"
-                }).Cast<object>().ToList();
+                allowCredentials = allCredentials.Select(c => new PublicKeyCredentialDescriptor(c.CredentialId)).ToList();
             }
 
-            // Generate challenge
-            var challenge = new byte[32];
-            Random.Shared.NextBytes(challenge);
+            // Create assertion options using Fido2 library
+            var options = _fido2.GetAssertionOptions(
+                allowCredentials, 
+                UserVerificationRequirement.Required);
 
-            var options = new
-            {
-                challenge = Base64UrlEncode(challenge),
-                timeout = 60000,
-                rpId = "localhost",
-                allowCredentials = allowCredentials,
-                userVerification = "required"
-            };
-
-            // Generate challenge ID and store in cache
-            var challengeId = Guid.NewGuid().ToString();
-            var challengeData = new { Challenge = challenge };
+            // Store options in cache for verification (using a key we can retrieve later)
+            var cacheKey = $"fido2.assertionOptions.{Guid.NewGuid()}";
+            _cache.Set(cacheKey, options.ToJson(), TimeSpan.FromMinutes(5));
             
-            _cache.Set($"challenge:login:{challengeId}", challengeData, TimeSpan.FromMinutes(5));
-            
-            return Ok(new { options, challengeId });
+            // Return options with cache key for complete step
+            return Ok(new { options = options, cacheKey = cacheKey });
         }
         catch (Exception ex)
         {
@@ -233,13 +215,29 @@ public class AuthController : ControllerBase
     {
         try
         {
-            // Get the challenge from cache
-            if (!_cache.TryGetValue($"challenge:login:{request.ChallengeId}", out var challengeData))
+            // Get the stored options from cache
+            if (!_cache.TryGetValue(request.CacheKey, out string? jsonOptions) || jsonOptions == null)
             {
                 return BadRequest(new { error = "Challenge not found or expired" });
             }
 
-            // Find the credential by converting the ID to byte array
+            var options = AssertionOptions.FromJson(jsonOptions);
+
+            // Create the assertion response object that Fido2 expects
+            var assertionResponse = new AuthenticatorAssertionRawResponse
+            {
+                Type = PublicKeyCredentialType.PublicKey,
+                Id = Base64UrlDecode(request.CredentialId),
+                RawId = Base64UrlDecode(request.CredentialId),
+                Response = new AuthenticatorAssertionRawResponse.AssertionResponse
+                {
+                    AuthenticatorData = Base64UrlDecode(request.AuthenticatorData),
+                    ClientDataJson = Base64UrlDecode(request.ClientDataJSON),
+                    Signature = Base64UrlDecode(request.Signature)
+                }
+            };
+
+            // Find the credential to get the stored public key
             var credentialIdBytes = Base64UrlDecode(request.CredentialId);
             var credential = await _context.UserCredentials
                 .Include(c => c.User)
@@ -250,20 +248,32 @@ public class AuthController : ControllerBase
                 return BadRequest(new { error = "Credential not found" });
             }
 
-            // In a real implementation, you would verify the assertion response here
-            // For this demo, we'll simulate successful verification
+            // Verify the assertion response using Fido2 library
+            var success = await _fido2.MakeAssertionAsync(assertionResponse, options, credential.PublicKey, credential.SignatureCounter, async (args, cancellationToken) =>
+            {
+                // Callback to verify the credential exists and get counter
+                var storedCredential = await _context.UserCredentials
+                    .FirstOrDefaultAsync(c => c.CredentialId.SequenceEqual(args.CredentialId));
+                return storedCredential != null;
+            });
 
-            // Update last used
+            if (success.Status != "ok")
+            {
+                return BadRequest(new { error = success.ErrorMessage });
+            }
+
+            // Update signature counter and last used
+            credential.SignatureCounter = success.Counter;
             credential.LastUsed = DateTime.UtcNow;
             await _context.SaveChangesAsync();
 
             // Clean up cache
-            _cache.Remove($"challenge:login:{request.ChallengeId}");
+            _cache.Remove(request.CacheKey);
 
             return Ok(new 
             { 
                 success = true, 
-                message = "Login successful",
+                message = "Login successful with verified signature",
                 user = new
                 {
                     username = credential.User.Username,
@@ -307,9 +317,9 @@ public class BeginRegisterRequest
 public class CompleteRegisterRequest
 {
     public string Username { get; set; } = string.Empty;
-    public string ChallengeId { get; set; } = string.Empty; // Challenge ID from begin request
     public string CredentialId { get; set; } = string.Empty; // Base64 encoded
-    public string PublicKey { get; set; } = string.Empty; // Base64 encoded
+    public string AttestationObject { get; set; } = string.Empty; // Base64 encoded attestation object
+    public string ClientDataJSON { get; set; } = string.Empty; // Base64 encoded client data JSON
     public string? CredentialName { get; set; }
 }
 
@@ -320,7 +330,9 @@ public class BeginLoginRequest
 
 public class CompleteLoginRequest
 {
-    public string? Username { get; set; } // Optional for usernameless login
-    public string ChallengeId { get; set; } = string.Empty; // Challenge ID from begin request
+    public string CacheKey { get; set; } = string.Empty; // Cache key from begin request
     public string CredentialId { get; set; } = string.Empty; // Base64 encoded
+    public string AuthenticatorData { get; set; } = string.Empty; // Base64 encoded
+    public string ClientDataJSON { get; set; } = string.Empty; // Base64 encoded
+    public string Signature { get; set; } = string.Empty; // Base64 encoded
 }
