@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple Passkeys Demo</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        .section {
+            margin-bottom: 30px;
+            padding: 20px;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+        }
+        .section h2 {
+            color: #555;
+            margin-top: 0;
+        }
+        .form-group {
+            margin-bottom: 15px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+            color: #555;
+        }
+        input[type="text"] {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            margin-right: 10px;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        .result {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 4px;
+            white-space: pre-wrap;
+            font-family: monospace;
+            font-size: 14px;
+        }
+        .success {
+            background-color: #d4edda;
+            border: 1px solid #c3e6cb;
+            color: #155724;
+        }
+        .error {
+            background-color: #f8d7da;
+            border: 1px solid #f5c6cb;
+            color: #721c24;
+        }
+        .info {
+            background-color: #d1ecf1;
+            border: 1px solid #bee5eb;
+            color: #0c5460;
+        }
+        .users-list {
+            margin-top: 20px;
+        }
+        .user-item {
+            background: #f8f9fa;
+            padding: 10px;
+            margin: 5px 0;
+            border-radius: 4px;
+            border-left: 4px solid #007bff;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔐 Simple Passkeys Demo</h1>
+        
+        <div class="section">
+            <h2>📝 Register New User</h2>
+            <div class="form-group">
+                <label for="registerUsername">Username:</label>
+                <input type="text" id="registerUsername" placeholder="Enter username" />
+            </div>
+            <div class="form-group">
+                <label for="registerDisplayName">Display Name:</label>
+                <input type="text" id="registerDisplayName" placeholder="Enter display name" />
+            </div>
+            <button onclick="registerUser()">Register with Passkey</button>
+            <div id="registerResult" class="result" style="display: none;"></div>
+        </div>
+
+        <div class="section">
+            <h2>🔓 Login with Username</h2>
+            <div class="form-group">
+                <label for="loginUsername">Username:</label>
+                <input type="text" id="loginUsername" placeholder="Enter username" />
+            </div>
+            <button onclick="loginUser()">Login with Passkey</button>
+            <div id="loginResult" class="result" style="display: none;"></div>
+        </div>
+
+        <div class="section">
+            <h2>🚀 Usernameless Login</h2>
+            <p>Login without entering a username (if you have registered passkeys)</p>
+            <button onclick="usernamelessLogin()">Login with Any Passkey</button>
+            <div id="usernamelessResult" class="result" style="display: none;"></div>
+        </div>
+
+        <div class="section">
+            <h2>👥 Registered Users</h2>
+            <button onclick="loadUsers()">Refresh Users List</button>
+            <div id="usersList" class="users-list"></div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = '';
+
+        // Utility functions
+        function showResult(elementId, message, type = 'info') {
+            const element = document.getElementById(elementId);
+            element.textContent = message;
+            element.className = `result ${type}`;
+            element.style.display = 'block';
+        }
+
+        function hideResult(elementId) {
+            document.getElementById(elementId).style.display = 'none';
+        }
+
+        // Base64URL encoding/decoding functions
+        function base64urlToBase64(base64url) {
+            return base64url.replace(/-/g, '+').replace(/_/g, '/');
+        }
+
+        function base64ToBase64url(base64) {
+            return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+        }
+
+        function base64urlDecode(base64url) {
+            const base64 = base64urlToBase64(base64url);
+            const padding = '='.repeat((4 - base64.length % 4) % 4);
+            return Uint8Array.from(atob(base64 + padding), c => c.charCodeAt(0));
+        }
+
+        function base64urlEncode(buffer) {
+            return base64ToBase64url(btoa(String.fromCharCode(...new Uint8Array(buffer))));
+        }
+
+        // Convert FIDO2 credential creation options
+        function prepareCredentialCreationOptions(options) {
+            options.user.id = base64urlDecode(options.user.id);
+            options.challenge = base64urlDecode(options.challenge);
+            
+            if (options.excludeCredentials) {
+                options.excludeCredentials = options.excludeCredentials.map(cred => ({
+                    ...cred,
+                    id: base64urlDecode(cred.id)
+                }));
+            }
+            
+            return options;
+        }
+
+        // Convert FIDO2 credential request options
+        function prepareCredentialRequestOptions(options) {
+            options.challenge = base64urlDecode(options.challenge);
+            
+            if (options.allowCredentials) {
+                options.allowCredentials = options.allowCredentials.map(cred => ({
+                    ...cred,
+                    id: base64urlDecode(cred.id)
+                }));
+            }
+            
+            return options;
+        }
+
+        // Extract public key from credential (simplified for demo)
+        function extractPublicKeyFromCredential(credential) {
+            // In a real implementation, you would parse the attestationObject
+            // For this demo, we'll return a placeholder
+            return btoa("demo-public-key-" + credential.id);
+        }
+
+        // Register new user
+        async function registerUser() {
+            const username = document.getElementById('registerUsername').value.trim();
+            const displayName = document.getElementById('registerDisplayName').value.trim();
+            
+            if (!username || !displayName) {
+                showResult('registerResult', 'Please enter both username and display name', 'error');
+                return;
+            }
+
+            try {
+                hideResult('registerResult');
+                showResult('registerResult', 'Starting registration...', 'info');
+
+                // Step 1: Begin registration
+                const beginResponse = await fetch(`${API_BASE}/api/auth/register/begin`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        username: username,
+                        displayName: displayName
+                    })
+                });
+
+                if (!beginResponse.ok) {
+                    const error = await beginResponse.json();
+                    throw new Error(error.error || 'Failed to begin registration');
+                }
+
+                const createOptions = await beginResponse.json();
+                showResult('registerResult', 'Creating passkey...', 'info');
+
+                // Step 2: Create credential
+                const preparedOptions = prepareCredentialCreationOptions(createOptions);
+                const credential = await navigator.credentials.create({
+                    publicKey: preparedOptions
+                });
+
+                if (!credential) {
+                    throw new Error('Failed to create credential');
+                }
+
+                showResult('registerResult', 'Completing registration...', 'info');
+
+                // Step 3: Complete registration
+                const credentialId = base64urlEncode(credential.rawId);
+                const publicKey = extractPublicKeyFromCredential(credential);
+                
+                const completeResponse = await fetch(`${API_BASE}/api/auth/register/complete`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        username: username,
+                        credentialId: credentialId,
+                        publicKey: publicKey,
+                        credentialName: 'Demo Passkey'
+                    })
+                });
+
+                if (!completeResponse.ok) {
+                    const error = await completeResponse.json();
+                    throw new Error(error.error || 'Failed to complete registration');
+                }
+
+                const result = await completeResponse.json();
+                showResult('registerResult', `✅ Registration successful!\n${result.message}`, 'success');
+                
+                // Clear form
+                document.getElementById('registerUsername').value = '';
+                document.getElementById('registerDisplayName').value = '';
+                
+                // Refresh users list
+                loadUsers();
+
+            } catch (error) {
+                console.error('Registration error:', error);
+                showResult('registerResult', `❌ Registration failed:\n${error.message}`, 'error');
+            }
+        }
+
+        // Login with username
+        async function loginUser() {
+            const username = document.getElementById('loginUsername').value.trim();
+            
+            if (!username) {
+                showResult('loginResult', 'Please enter username', 'error');
+                return;
+            }
+
+            try {
+                hideResult('loginResult');
+                showResult('loginResult', 'Starting login...', 'info');
+
+                // Step 1: Begin login
+                const beginResponse = await fetch(`${API_BASE}/api/auth/login/begin`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        username: username
+                    })
+                });
+
+                if (!beginResponse.ok) {
+                    const error = await beginResponse.json();
+                    throw new Error(error.error || 'Failed to begin login');
+                }
+
+                const { options: requestOptions } = await beginResponse.json();
+                showResult('loginResult', 'Authenticating with passkey...', 'info');
+
+                // Step 2: Get assertion
+                const preparedOptions = prepareCredentialRequestOptions(requestOptions);
+                const assertion = await navigator.credentials.get({
+                    publicKey: preparedOptions
+                });
+
+                if (!assertion) {
+                    throw new Error('Failed to get assertion');
+                }
+
+                showResult('loginResult', 'Completing login...', 'info');
+
+                // Step 3: Complete login
+                const credentialId = base64urlEncode(assertion.rawId);
+                const completeResponse = await fetch(`${API_BASE}/api/auth/login/complete`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        username: username,
+                        credentialId: credentialId
+                    })
+                });
+
+                if (!completeResponse.ok) {
+                    const error = await completeResponse.json();
+                    throw new Error(error.error || 'Failed to complete login');
+                }
+
+                const result = await completeResponse.json();
+                showResult('loginResult', `✅ Login successful!\nWelcome ${result.user.displayName} (${result.user.username})`, 'success');
+                
+                // Clear form
+                document.getElementById('loginUsername').value = '';
+
+            } catch (error) {
+                console.error('Login error:', error);
+                showResult('loginResult', `❌ Login failed:\n${error.message}`, 'error');
+            }
+        }
+
+        // Usernameless login
+        async function usernamelessLogin() {
+            try {
+                hideResult('usernamelessResult');
+                showResult('usernamelessResult', 'Starting usernameless login...', 'info');
+
+                // Step 1: Begin usernameless login
+                const beginResponse = await fetch(`${API_BASE}/api/auth/login/begin`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({})
+                });
+
+                if (!beginResponse.ok) {
+                    const error = await beginResponse.json();
+                    throw new Error(error.error || 'Failed to begin usernameless login');
+                }
+
+                const { options: requestOptions, challengeKey } = await beginResponse.json();
+                showResult('usernamelessResult', 'Select your passkey...', 'info');
+
+                // Step 2: Get assertion
+                const preparedOptions = prepareCredentialRequestOptions(requestOptions);
+                const assertion = await navigator.credentials.get({
+                    publicKey: preparedOptions
+                });
+
+                if (!assertion) {
+                    throw new Error('Failed to get assertion');
+                }
+
+                showResult('usernamelessResult', 'Completing login...', 'info');
+
+                // Step 3: Complete login
+                const credentialId = base64urlEncode(assertion.rawId);
+                const completeResponse = await fetch(`${API_BASE}/api/auth/login/complete`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        challengeKey: challengeKey,
+                        credentialId: credentialId
+                    })
+                });
+
+                if (!completeResponse.ok) {
+                    const error = await completeResponse.json();
+                    throw new Error(error.error || 'Failed to complete usernameless login');
+                }
+
+                const result = await completeResponse.json();
+                showResult('usernamelessResult', `✅ Usernameless login successful!\nWelcome ${result.user.displayName} (${result.user.username})`, 'success');
+
+            } catch (error) {
+                console.error('Usernameless login error:', error);
+                showResult('usernamelessResult', `❌ Usernameless login failed:\n${error.message}`, 'error');
+            }
+        }
+
+        // Load users list
+        async function loadUsers() {
+            try {
+                const response = await fetch(`${API_BASE}/api/auth/users`);
+                
+                if (!response.ok) {
+                    throw new Error('Failed to load users');
+                }
+
+                const users = await response.json();
+                const usersListElement = document.getElementById('usersList');
+                
+                if (users.length === 0) {
+                    usersListElement.innerHTML = '<p>No users registered yet.</p>';
+                } else {
+                    usersListElement.innerHTML = users.map(user => `
+                        <div class="user-item">
+                            <strong>${user.displayName}</strong> (@${user.username})<br>
+                            <small>Registered: ${new Date(user.createdAt).toLocaleString()}</small><br>
+                            <small>Passkeys: ${user.credentialsCount}</small>
+                        </div>
+                    `).join('');
+                }
+
+            } catch (error) {
+                console.error('Load users error:', error);
+                document.getElementById('usersList').innerHTML = `<p style="color: red;">Failed to load users: ${error.message}</p>`;
+            }
+        }
+
+        // Check WebAuthn support
+        function checkWebAuthnSupport() {
+            if (!window.PublicKeyCredential) {
+                document.body.innerHTML = `
+                    <div class="container">
+                        <h1>❌ WebAuthn Not Supported</h1>
+                        <p>Your browser does not support WebAuthn/Passkeys. Please use a modern browser like Chrome, Firefox, Safari, or Edge.</p>
+                    </div>
+                `;
+                return false;
+            }
+            return true;
+        }
+
+        // Initialize page
+        if (checkWebAuthnSupport()) {
+            loadUsers();
+        }
+    </script>
+</body>
+</html>
