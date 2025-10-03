@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("simplepasskeys")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+8bd2eaaec0a3d3e9b0688f2756ade9ff7cdafc40")]
 [assembly: System.Reflection.AssemblyProductAttribute("simplepasskeys")]
 [assembly: System.Reflection.AssemblyTitleAttribute("simplepasskeys")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

@@ -20,6 +20,24 @@ public class AuthController : ControllerBase
         _logger = logger;
     }
 
+    // Helper method to decode Base64URL (used by WebAuthn)
+    private static byte[] Base64UrlDecode(string input)
+    {
+        var base64 = input.Replace('-', '+').Replace('_', '/');
+        switch (base64.Length % 4)
+        {
+            case 2: base64 += "=="; break;
+            case 3: base64 += "="; break;
+        }
+        return Convert.FromBase64String(base64);
+    }
+
+    // Helper method to encode Base64URL (used by WebAuthn)
+    private static string Base64UrlEncode(byte[] input)
+    {
+        return Convert.ToBase64String(input).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
+
     [HttpPost("register/begin")]
     public async Task<IActionResult> BeginRegister([FromBody] BeginRegisterRequest request)
     {
@@ -52,7 +70,7 @@ public class AuthController : ControllerBase
                     name = request.Username,
                     displayName = request.DisplayName
                 },
-                challenge = Convert.ToBase64String(challenge).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
+                challenge = Base64UrlEncode(challenge),
                 pubKeyCredParams = new[]
                 {
                     new { alg = -7, type = "public-key" }, // ES256
@@ -125,8 +143,7 @@ public class AuthController : ControllerBase
             var userCredential = new UserCredential
             {
                 UserId = user.Id,
-                // CredentialId = Convert.FromBase64String(request.CredentialId),
-                CredentialId = Encoding.UTF8.GetBytes(request.CredentialId),
+                CredentialId = Base64UrlDecode(request.CredentialId),
                 PublicKey = Convert.FromBase64String(request.PublicKey),
                 SignatureCounter = 0,
                 UserAgent = Request.Headers.UserAgent.ToString(),
@@ -169,7 +186,7 @@ public class AuthController : ControllerBase
 
                 allowCredentials = user.Credentials.Select(c => new
                 {
-                    id = Convert.ToBase64String(c.CredentialId).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
+                    id = Base64UrlEncode(c.CredentialId),
                     type = "public-key"
                 }).Cast<object>().ToList();
             }
@@ -179,7 +196,7 @@ public class AuthController : ControllerBase
                 var allCredentials = await _context.UserCredentials.ToListAsync();
                 allowCredentials = allCredentials.Select(c => new
                 {
-                    id = Convert.ToBase64String(c.CredentialId).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
+                    id = Base64UrlEncode(c.CredentialId),
                     type = "public-key"
                 }).Cast<object>().ToList();
             }
@@ -190,7 +207,7 @@ public class AuthController : ControllerBase
 
             var options = new
             {
-                challenge = Convert.ToBase64String(challenge).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
+                challenge = Base64UrlEncode(challenge),
                 timeout = 60000,
                 rpId = "localhost",
                 allowCredentials = allowCredentials,
@@ -228,7 +245,7 @@ public class AuthController : ControllerBase
             }
 
             // Find the credential by converting the ID to byte array
-            var credentialIdBytes = Convert.FromBase64String(request.CredentialId);
+            var credentialIdBytes = Base64UrlDecode(request.CredentialId);
             var credential = await _context.UserCredentials
                 .Include(c => c.User)
                 .FirstOrDefaultAsync(c => c.CredentialId.SequenceEqual(credentialIdBytes));
