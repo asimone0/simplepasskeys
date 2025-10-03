@@ -136,9 +136,6 @@ public class AuthController : ControllerBase
             _context.Users.Add(user);
             await _context.SaveChangesAsync();
 
-            _logger.LogInformation("credentialIds: {CredentialId}", request.CredentialId);
-            _logger.LogInformation("publicKeys: {PublicKey}", request.PublicKey);
-
             // Store the credential (simplified)
             var userCredential = new UserCredential
             {
