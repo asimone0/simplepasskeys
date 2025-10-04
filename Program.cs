@@ -22,7 +22,7 @@ builder.Services.AddScoped<IFido2>(provider =>
     {
         ServerDomain = "localhost",
         ServerName = "Simple Passkeys Demo",
-        Origins = new HashSet<string> { "http://localhost:5000" },
+        Origins = new HashSet<string> { "https://localhost:5001", "http://localhost:5000" },
         TimestampDriftTolerance = 300000 // 5 minutes
     }));
 
@@ -66,6 +66,22 @@ app.UseStaticFiles(); // Enable serving static files
 
 app.UseRouting();
 app.UseAuthorization();
+
+// Add custom route for assetlinks.json with proper content type
+app.MapGet("/.well-known/assetlinks.json", async (HttpContext context) =>
+{
+    var filePath = Path.Combine(app.Environment.WebRootPath, ".well-known", "assetlinks.json");
+    
+    if (!File.Exists(filePath))
+    {
+        context.Response.StatusCode = 404;
+        return;
+    }
+    
+    context.Response.ContentType = "application/json";
+    await context.Response.SendFileAsync(filePath);
+});
+
 app.MapControllers();
 
 // Ensure database is created

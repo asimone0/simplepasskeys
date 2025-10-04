@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+        "delegate_permission/common.handle_all_urls",
+        "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "io.github.asimone.simplepasskeytest",
+      "sha256_cert_fingerprints": [
+        "05:AE:D0:82:19:24:EC:7A:67:68:8E:61:AA:59:93:61:83:55:C2:DF:A7:B7:35:A8:95:95:95:F5:75:7D:BF:95"
+      ]
+    }
+  }
+]

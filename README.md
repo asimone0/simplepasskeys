@@ -39,12 +39,22 @@ This API uses a **stateless design** suitable for production REST APIs:
 ### Running the Application
 
 1. **Clone or download** this project
-2. **Navigate** to the project directory
-3. **Run** the application:
+2. **Navigate** to the project directory  
+3. **Trust the development certificate** (first time only):
    ```bash
-   dotnet run
+   dotnet dev-certs https --trust
    ```
-4. **Open** your browser and navigate to `http://localhost:5000`
+4. **Run** the application:
+   ```bash
+   # HTTPS (recommended for production-like testing)
+   dotnet run --launch-profile https
+   
+   # Or just HTTP for simple development
+   dotnet run --launch-profile http
+   ```
+5. **Open** your browser and navigate to:
+   - **HTTPS**: `https://localhost:5001` (recommended)
+   - **HTTP**: `http://localhost:5000`
 
 ### API Endpoints
 
@@ -60,6 +70,9 @@ The API provides the following endpoints:
 
 #### Users
 - `GET /api/auth/users` - List registered users
+
+#### Well-Known Resources
+- `GET /.well-known/assetlinks.json` - Android App Links verification file
 
 ### Database
 
