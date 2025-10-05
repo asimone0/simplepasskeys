@@ -2,6 +2,7 @@
 using SimplePasskeys.Data;
 using Fido2NetLib;
 using Fido2NetLib.Development;
+using Microsoft.AspNetCore.HttpLogging;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -16,15 +17,23 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection") 
         ?? "Data Source=passkeys.db"));
 
-// Add Fido2 services - configure for localhost development  
+// Add Fido2 services - configure based on environment
 builder.Services.AddScoped<IFido2>(provider =>
-    new Fido2(new Fido2Configuration
+{
+    var config = builder.Configuration;
+    var serverDomain = config["Fido2:ServerDomain"] ?? "localhost";
+    var serverName = config["Fido2:ServerName"] ?? "Simple Passkeys Demo";
+    var origins = config.GetSection("Fido2:Origins").Get<string[]>() ?? 
+                  new[] { "https://localhost:5001", "http://localhost:5000" };
+    
+    return new Fido2(new Fido2Configuration
     {
-        ServerDomain = "localhost",
-        ServerName = "Simple Passkeys Demo",
-        Origins = new HashSet<string> { "https://localhost:5001", "http://localhost:5000" },
+        ServerDomain = serverDomain,
+        ServerName = serverName,
+        Origins = new HashSet<string>(origins),
         TimestampDriftTolerance = 300000 // 5 minutes
-    }));
+    });
+});
 
 // Add API documentation
 builder.Services.AddEndpointsApiExplorer();
@@ -42,6 +51,16 @@ builder.Services.AddCors(options =>
               .AllowAnyMethod()
               .AllowAnyHeader();
     });
+});
+
+// Add HTTP logging services
+builder.Services.AddHttpLogging(logging =>
+{
+    logging.LoggingFields = HttpLoggingFields.All; // Log all fields
+    logging.RequestHeaders.Add("User-Agent"); // Log specific headers
+    logging.ResponseHeaders.Add("Content-Type");
+    logging.RequestBodyLogLimit = 4096; // Limit request body size
+    logging.ResponseBodyLogLimit = 4096; // Limit response body size
 });
 
 var app = builder.Build();

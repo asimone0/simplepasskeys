@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Fido2NetLib;
 using Fido2NetLib.Objects;
+using System.Diagnostics;
 
 namespace SimplePasskeys.Controllers;
 
@@ -88,6 +89,7 @@ public class AuthController : ControllerBase
     [HttpPost("register/complete")]
     public async Task<IActionResult> CompleteRegister([FromBody] CompleteRegisterRequest request)
     {
+        _logger.LogInformation("CompleteRegister request: {Request}", JsonSerializer.Serialize(request));
         try
         {
             // Get the stored options from cache  
@@ -97,6 +99,24 @@ public class AuthController : ControllerBase
             }
 
             var options = CredentialCreateOptions.FromJson(jsonOptions);
+
+            // Log the client data to see the origin
+            try
+            {
+                var clientDataJson = Encoding.UTF8.GetString(Base64UrlDecode(request.ClientDataJSON));
+                _logger.LogInformation("Client Data JSON: {ClientData}", clientDataJson);
+                
+                var clientData = JsonSerializer.Deserialize<JsonElement>(clientDataJson);
+                if (clientData.TryGetProperty("origin", out var originElement))
+                {
+                    var origin = originElement.GetString();
+                    _logger.LogInformation("Origin from client data: {Origin}", origin);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to parse client data for origin debugging");
+            }
 
             // Create the attestation response object that Fido2 expects
             var attestationResponse = new AuthenticatorAttestationRawResponse
@@ -270,9 +290,9 @@ public class AuthController : ControllerBase
             // Clean up cache
             _cache.Remove(request.CacheKey);
 
-            return Ok(new 
-            { 
-                success = true, 
+            return Ok(new
+            {
+                success = true,
                 message = "Login successful with verified signature",
                 user = new
                 {
